@@ -1,0 +1,49 @@
+name: Build EXE
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project.zip
+        shell: pwsh
+        run: |
+          Get-ChildItem
+          if (-not (Test-Path project.zip)) { throw "project.zip not found" }
+          Write-Host "Size: $((Get-Item project.zip).Length) bytes"
+          7z x project.zip -oapp -y
+          if ($LASTEXITCODE -gt 1) { throw "7z failed with code $LASTEXITCODE" }
+          $pj = Get-ChildItem app -Recurse -Filter package.json | Where-Object { $_.FullName -notmatch 'node_modules' } | Select-Object -First 1
+          if (-not $pj) { throw "package.json not found inside project.zip" }
+          Write-Host "APPDIR = $($pj.DirectoryName)"
+          "APPDIR=$($pj.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compile C++ scanner (optional)
+        shell: bash
+        continue-on-error: true
+        working-directory: ${{ env.APPDIR }}
+        run: mkdir -p native/bin && g++ -O2 -std=c++17 -static -o native/bin/scanner.exe native/scanner.cpp
+
+      - name: Install
+        working-directory: ${{ env.APPDIR }}
+        run: npm install
+
+      - name: Build
+        working-directory: ${{ env.APPDIR }}
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qurati-Windows
+          path: ${{ env.APPDIR }}/dist/*.exe
